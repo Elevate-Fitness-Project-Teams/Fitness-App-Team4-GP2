@@ -20,21 +20,18 @@ namespace ProgressService.Features.ViewProgressStats
             if (user is null)
                 return Error.NotFound("NotFound", "RES_USER_NOT_FOUND.");
 
+            // Statistics and streak rows are only created on the first completed workout,
+            // so a new user has none yet: report zeros instead of a 404.
             var statistics = await _unitOfWork.GetRepository<UserStatistic, int>().GetOneAsync(x => x.UserId == userId);
-            if (statistics is null)
-                return Error.NotFound("NotFound", "RES_USER_STATISTICS_NOT_FOUND.");
-
             var streaks = await _unitOfWork.GetRepository<Streak, int>().GetOneAsync(x => x.UserId == userId);
-            if (streaks is null)
-                return Error.NotFound("NotFound", "RES_USER_STREAKS_NOT_FOUND.");
 
             var response = new ViewProgressStatsResponse
             {
-                TotalWorkouts = statistics.TotalWorkouts,
-                TotalCaloriesBurned = statistics.TotalCaloriesBurned,
-                TotalWeightLost = statistics.TotalWeightLost,
-                CurrentStreak = streaks.CurrentStreak,
-                LongestStreak = streaks.LongestStreak
+                TotalWorkouts = statistics?.TotalWorkouts ?? 0,
+                TotalCaloriesBurned = statistics?.TotalCaloriesBurned ?? 0,
+                TotalWeightLost = statistics?.TotalWeightLost ?? 0,
+                CurrentStreak = streaks?.CurrentStreak ?? 0,
+                LongestStreak = streaks?.LongestStreak ?? 0
             };
 
             return response;
