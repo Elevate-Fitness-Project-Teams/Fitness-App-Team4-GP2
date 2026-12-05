@@ -1,10 +1,12 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using BuildingBlocks.Shared.Responses;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
 
 namespace ApiGateway.RateLimiting
@@ -23,15 +25,45 @@ namespace ApiGateway.RateLimiting
         private readonly ILogger<TierRateLimitingMiddleware> _logger;
         private static readonly ConcurrentDictionary<string, (int Count, long ResetTime)> _inMemoryStore = new();
         private static readonly JwtSecurityTokenHandler _tokenHandler = new();
+        private readonly TokenValidationParameters? _validationParameters;
 
         public TierRateLimitingMiddleware(
             RequestDelegate _next,
             ILogger<TierRateLimitingMiddleware> logger,
+            IConfiguration configuration,
             IConnectionMultiplexer? redis = null)
         {
             this._next = _next;
             _logger = logger;
             _redis = redis;
+            _validationParameters = BuildValidationParameters(configuration, logger);
+        }
+
+        // The tier and bucket come from the token, so the token must be verified first: an
+        // unsigned or forged token would otherwise pick its own user ID and Premium limit.
+        private static TokenValidationParameters? BuildValidationParameters(
+            IConfiguration configuration, ILogger logger)
+        {
+            var key = configuration["Jwt:Key"];
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                logger.LogWarning("Jwt:Key is not configured; every request is rate-limited as anonymous.");
+                return null;
+            }
+
+            return new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                RequireSignedTokens = true,
+                ValidIssuer = configuration["Jwt:Issuer"],
+                ValidAudience = configuration["Jwt:Audience"],
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
+                ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+                ClockSkew = TimeSpan.Zero
+            };
         }
 
         public async Task InvokeAsync(HttpContext context)
@@ -77,13 +109,17 @@ namespace ApiGateway.RateLimiting
                 var tokenString = authHeader.Substring("Bearer ".Length).Trim();
                 try
                 {
-                    if (_tokenHandler.CanReadToken(tokenString))
+                    if (_validationParameters != null && _tokenHandler.CanReadToken(tokenString))
                     {
-                        var jwt = _tokenHandler.ReadJwtToken(tokenString);
-                        var userIdClaim = jwt.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Sub || c.Type == ClaimTypes.NameIdentifier);
-                        if (userIdClaim != null && Guid.TryParse(userIdClaim.Value, out var userId))
+                        // Throws for a bad signature, wrong issuer/audience, alg "none" or an expired token.
+                        var principal = _tokenHandler.ValidateToken(tokenString, _validationParameters, out _);
+                        var claims = principal.Claims.ToList();
+                        // Password-reset tokens are signed with the same key but are not session tokens.
+                        var isSessionToken = !claims.Any(c => c.Type == "purpose");
+                        var userIdClaim = claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Sub || c.Type == ClaimTypes.NameIdentifier);
+                        if (isSessionToken && userIdClaim != null && Guid.TryParse(userIdClaim.Value, out var userId))
                         {
-                            var isPremiumClaim = jwt.Claims.FirstOrDefault(c => c.Type.Equals("isPremium", StringComparison.OrdinalIgnoreCase))?.Value;
+                            var isPremiumClaim = claims.FirstOrDefault(c => c.Type.Equals("isPremium", StringComparison.OrdinalIgnoreCase))?.Value;
                             var isPremium = bool.TryParse(isPremiumClaim, out var p) && p;
 
                             return isPremium
@@ -94,7 +130,7 @@ namespace ApiGateway.RateLimiting
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Failed to parse JWT for rate limiting; falling back to anonymous tier.");
+                    _logger.LogDebug(ex, "JWT failed validation for rate limiting; falling back to anonymous tier.");
                 }
             }
 

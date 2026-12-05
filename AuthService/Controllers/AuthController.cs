@@ -1,4 +1,4 @@
-using AuthService.Features.Auth.Register;
+﻿using AuthService.Features.Auth.Register;
 using AuthService.Features.CompleteProfile;
 using AuthService.Features.ForgotPassword;
 using AuthService.Features.Login;
@@ -85,9 +85,10 @@ namespace AuthService.Controllers
 
         [HttpPost("logout")]
         [Authorize]
-        public async Task<IActionResult> Logout()
+        public async Task<IActionResult> Logout(
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] LogoutRequest? request)
         {
-            var result = await _mediatR.Send(new LogoutCommand());
+            var result = await _mediatR.Send(new LogoutCommand(request?.RefreshToken));
 
             return FromResult(result, "Logged out successfully.", 200);
         }

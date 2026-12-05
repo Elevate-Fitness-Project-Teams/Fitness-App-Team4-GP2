@@ -1,8 +1,9 @@
-﻿using System.Text.Json.Serialization;
+﻿using FCEService.Common;
+using System.Text.Json.Serialization;
 
 namespace FCEService.Domain.Enums
 {
-    [JsonConverter(typeof(JsonStringEnumMemberConverter))]
+    [JsonConverter(typeof(FlexibleEnumMemberConverter<Gender>))]
     public enum Gender
     {
         None =0,

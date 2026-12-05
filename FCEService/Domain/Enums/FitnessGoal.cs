@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace FCEService.Domain.Enums
 {
-    [JsonConverter(typeof(JsonStringEnumMemberConverter))]
+    [JsonConverter(typeof(FlexibleEnumMemberConverter<FitnessGoal>))]
     [TypeConverter(typeof(EnumMemberTypeConverter<FitnessGoal>))]
     public enum FitnessGoal
     {

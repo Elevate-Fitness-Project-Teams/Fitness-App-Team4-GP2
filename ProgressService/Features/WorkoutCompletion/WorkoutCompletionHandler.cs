@@ -1,4 +1,4 @@
-using BuildingBlocks.Contracts.Progress;
+﻿using BuildingBlocks.Contracts.Progress;
 using BuildingBlocks.Shared.Results;
 using FluentValidation;
 using MassTransit;
@@ -57,6 +57,8 @@ namespace ProgressService.Features.WorkoutCompletion
                     CaloriesBurned = request.CaloriesBurned,
                     Rating = request.Rating,
                     Notes = request.Notes,
+                    // The weekly/monthly dashboard filters on this; left unset it was 0001-01-01.
+                    CompletedAt = DateTime.UtcNow,
                     WorkoutLogExercises = request.ExercisesCompleted.Select(e => new WorkoutLogExercise
                     {
                         ExerciseId = e.ExerciseId,
@@ -188,7 +190,8 @@ namespace ProgressService.Features.WorkoutCompletion
                 {
                     UserId = request.UserId,
                     TotalWorkouts = 1,
-                    TotalCaloriesBurned = request.CaloriesBurned
+                    TotalCaloriesBurned = request.CaloriesBurned,
+                    UpdatedAt = DateTime.UtcNow
                 };
 
                 _unitOfWork.GetRepository<UserStatistic, int>().Add(userStatistics);

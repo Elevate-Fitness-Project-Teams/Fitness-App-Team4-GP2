@@ -1,6 +1,6 @@
-namespace SmartCoachService.Infrastructure.Persistence.Integrations.Responses
+﻿namespace SmartCoachService.Infrastructure.Persistence.Integrations.Responses
 {
-    // Mirrors WorkoutService.WorkOutViewModel returned by GET /api/v1/WorkOut/GetWorkOuts.
+    // Mirrors WorkoutService.WorkOutViewModel returned by GET /api/v1/workouts.
     public record WorkOutItemResponse(
         int WorkoutId,
         string PlanId,

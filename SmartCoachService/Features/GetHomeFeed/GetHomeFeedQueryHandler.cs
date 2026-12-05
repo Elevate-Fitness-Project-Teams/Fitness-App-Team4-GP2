@@ -1,4 +1,4 @@
-using BuildingBlocks.Shared.Results;
+﻿using BuildingBlocks.Shared.Results;
 using MediatR;
 using SmartCoachService.Domain.Contracts;
 using SmartCoachService.Infrastructure.Persistence.Integrations;
@@ -10,7 +10,9 @@ namespace SmartCoachService.Features.GetHomeFeed
     ///  - Cache hit (key present and not expired): return the cached feed directly.
     ///  - Cache miss/expired: aggregate a fresh payload from Profile, FCE, Workout,
     ///    Nutrition and Progress, write it to the cache with a TTL, and return it.
-    ///  - Any downstream aggregation call fails: return 503 SRV_SERVICE_UNAVAILABLE.
+    ///  - A downstream service is unavailable: its section is left out and the rest of the
+    ///    feed is returned; such a partial feed is cached only briefly. Only when every
+    ///    downstream service is unavailable is the answer 503 SRV_SERVICE_UNAVAILABLE.
     ///
     /// A Redis outage degrades to a cache miss (see <see cref="ICacheService"/>), so the
     /// endpoint keeps serving freshly aggregated data instead of failing.
@@ -18,6 +20,8 @@ namespace SmartCoachService.Features.GetHomeFeed
     public class GetHomeFeedQueryHandler : IRequestHandler<GetHomeFeedQuery, Result<HomeFeedResponse>>
     {
         private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
+        // A partial feed is retried soon, so a recovered service shows up without waiting an hour.
+        private static readonly TimeSpan PartialFeedCacheTtl = TimeSpan.FromSeconds(30);
         private const string CacheKeyPrefix = "smartcoach:homefeed:";
 
         private readonly ICacheService _cache;
@@ -62,31 +66,20 @@ namespace SmartCoachService.Features.GetHomeFeed
             var nutritionTask = _nutritionClient.GetMealRecommendationsAsync(request.UserId, cancellationToken);
             var progressTask = _progressClient.GetProgressStatsAsync(request.UserId, cancellationToken);
 
-            // AC #3 - only a genuine outage (unreachable / timed out / 5xx) is a 503, and
-            // the clients signal that by throwing. A 4xx means the service is healthy but
-            // has no data for this user yet, which arrives here as null and renders as an
-            // absent section rather than failing the whole feed.
-            try
-            {
-                await Task.WhenAll(profileTask, metricsTask, workoutTask, nutritionTask, progressTask);
-            }
-            catch (DownstreamUnavailableException ex)
-            {
-                // DownstreamHttp has already logged the status code / exception.
-                _logger.LogError(ex,
-                    "Home feed aggregation for {UserId} failed; {Uri} is unavailable.",
-                    request.UserId, ex.Uri);
+            // A 4xx arrives as null (healthy service, no data yet). An outage (unreachable,
+            // timed out, 5xx) throws; it now costs only that service's section instead of
+            // turning the whole Home page into a 503.
+            var unavailable = new List<string>();
+            var profile = await SectionOrNull(profileTask, "profile", unavailable, request.UserId);
+            var metrics = await SectionOrNull(metricsTask, "metrics", unavailable, request.UserId);
+            var workouts = await SectionOrNull(workoutTask, "workouts", unavailable, request.UserId);
+            var nutrition = await SectionOrNull(nutritionTask, "nutrition", unavailable, request.UserId);
+            var progress = await SectionOrNull(progressTask, "progress", unavailable, request.UserId);
 
+            if (unavailable.Count == 5)
                 return Error.ServiceUnavailable(
                     "SRV_SERVICE_UNAVAILABLE",
-                    "A downstream service required to build the home feed is unavailable.");
-            }
-
-            var profile = profileTask.Result;
-            var metrics = metricsTask.Result;
-            var workouts = workoutTask.Result;
-            var nutrition = nutritionTask.Result;
-            var progress = progressTask.Result;
+                    "The services required to build the home feed are unavailable.");
 
             var feed = new HomeFeedResponse(
                 Profile: profile is null ? null : new HomeFeedProfileSection(
@@ -125,9 +118,27 @@ namespace SmartCoachService.Features.GetHomeFeed
                 GeneratedAt: DateTime.UtcNow);
 
             // Upsert the aggregated feed into Redis with a sliding-window TTL.
-            await _cache.SetAsync(cacheKey, feed, CacheTtl, cancellationToken);
+            await _cache.SetAsync(cacheKey, feed, unavailable.Count == 0 ? CacheTtl : PartialFeedCacheTtl, cancellationToken);
 
             return feed;
+        }
+
+        private async Task<T?> SectionOrNull<T>(Task<T?> task, string section, List<string> unavailable, Guid userId)
+            where T : class
+        {
+            try
+            {
+                return await task;
+            }
+            catch (DownstreamUnavailableException ex)
+            {
+                // DownstreamHttp has already logged the status code / exception.
+                _logger.LogWarning(
+                    "Home feed for {UserId}: {Section} section omitted, {Uri} is unavailable.",
+                    userId, section, ex.Uri);
+                unavailable.Add(section);
+                return null;
+            }
         }
     }
 }

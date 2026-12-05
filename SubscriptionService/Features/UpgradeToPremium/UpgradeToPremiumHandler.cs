@@ -14,6 +14,7 @@ namespace SubscriptionService.Features.UpgradeToPremium
 
     public class UpgradeToPremiumHandler : IRequestHandler<UpgradeToPremiumCommand, Result<SubscriptionStatusResponse>>
     {
+        private const int MaxDurationMonths = 12;
         
         private readonly IPublishEndpoint _publishEndpoint;
         private readonly IGenericRepository<UserSubscription> _subscriptionRepository;
@@ -34,6 +35,13 @@ namespace SubscriptionService.Features.UpgradeToPremium
         public async Task<Result<SubscriptionStatusResponse>> Handle(UpgradeToPremiumCommand request, CancellationToken cancellationToken)
         {
             var userId = request.UserId;
+
+            // Validate before charging: an out-of-range duration used to reach AddMonths and fail with a 500.
+            if (request.Tier != SubscriptionTier.Premium)
+                return Error.Validation("VAL_INVALID_TIER", "Only the Premium tier can be purchased.");
+            if (request.DurationMonths < 1 || request.DurationMonths > MaxDurationMonths)
+                return Error.Validation("VAL_INVALID_DURATION", $"DurationMonths must be between 1 and {MaxDurationMonths}.");
+
             var BillingAuth = await _billingService.AuthorizeAsync(userId , request.Tier , request.DurationMonths);
             if (!BillingAuth.IsSuccess)
                 return Error.Failure("Failure", "SRV_DATABASE_ERROR");
@@ -42,8 +50,18 @@ namespace SubscriptionService.Features.UpgradeToPremium
             {
                 var now = DateTime.UtcNow;
                 var tier = request.Tier;
-                var expiresAt = now.AddMonths(request.DurationMonths);
                 var status = "Active";
+
+                var subscription = await _subscriptionRepository.GetOneAsync(x=>x.UserId == userId);
+
+                // Extending an active subscription of the same tier adds the purchased months to
+                // the current expiry; starting from "now" would throw away time the user already paid for.
+                var extendsCurrent = subscription is not null
+                    && subscription.Status == "Active"
+                    && subscription.Tier == tier
+                    && subscription.ExpiresAt > now;
+                var startFrom = extendsCurrent ? subscription!.ExpiresAt : now;
+                var expiresAt = startFrom.AddMonths(request.DurationMonths);
                 var billingLog = new BillingLog
                 {
                     UserId = userId,
@@ -56,16 +74,17 @@ namespace SubscriptionService.Features.UpgradeToPremium
 
                 _billingLogRepository.Add(billingLog);
 
-                var subscription = await _subscriptionRepository.GetOneAsync(x=>x.UserId == userId);
-                
                 if(subscription is not null)
                 {
+                    if (!extendsCurrent)
+                        subscription.StartsAt = now;
                     subscription.Tier = request.Tier;
                     subscription.Status = status;
                     subscription.ExpiresAt = expiresAt;
                     subscription.UpdatedAt = now;
-
-
+                    // A paid upgrade or extension turns renewal (back) on, which is what makes
+                    // a later cancel meaningful.
+                    subscription.AutoRenew = true;
                 }
                 else
                 {
@@ -76,7 +95,8 @@ namespace SubscriptionService.Features.UpgradeToPremium
                         Status = status,
                         StartsAt = now,
                         UpdatedAt = now,
-                        ExpiresAt = expiresAt
+                        ExpiresAt = expiresAt,
+                        AutoRenew = true
                     };
                     _subscriptionRepository.Add(subscription);
                 }
@@ -90,7 +110,7 @@ namespace SubscriptionService.Features.UpgradeToPremium
                     UpgradedAt = now
                 });
 
-                return new SubscriptionStatusResponse(tier.ToString(), status, expiresAt, now);
+                return new SubscriptionStatusResponse(tier.ToString(), status, expiresAt, now, true);
 
             }
             catch (Exception e)
