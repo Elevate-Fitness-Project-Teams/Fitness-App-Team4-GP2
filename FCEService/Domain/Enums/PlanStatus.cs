@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace FCEService.Domain.Enums
 {
-    [JsonConverter(typeof(JsonStringEnumMemberConverter))]
+    [JsonConverter(typeof(FlexibleEnumMemberConverter<PlanStatus>))]
     [TypeConverter(typeof(EnumMemberTypeConverter<PlanStatus>))]
     public enum PlanStatus
     {

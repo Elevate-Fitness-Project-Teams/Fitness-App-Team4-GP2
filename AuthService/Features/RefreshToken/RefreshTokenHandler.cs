@@ -1,4 +1,4 @@
-using AuthService.BuildingBlocks.Interfaces;
+﻿using AuthService.BuildingBlocks.Interfaces;
 using AuthService.Domain.Entities;
 using AuthService.Features.RefreshToken.Dtos;
 using AuthService.Infrastructure.Persistence.Repositories;
@@ -29,7 +29,7 @@ namespace AuthService.Features.RefreshToken
             var refreshToken = await _refreshTokens.GetByTokenAsync(request.refreshToken);
 
             if (refreshToken == null || refreshToken.RevokedAt != null)
-                return Error.InvalidCredentials(" AUTH_TOKEN_INVALID");
+                return Error.InvalidCredentials("AUTH_TOKEN_INVALID");
 
             if (refreshToken.ExpiresAt <= DateTime.UtcNow)
                 return Error.InvalidCredentials("AUTH_TOKEN_EXPIRED");
@@ -39,12 +39,9 @@ namespace AuthService.Features.RefreshToken
             if (user == null)
                 return Error.NotFound("USER_NOT_FOUND");
 
-            var activeTokens = await _refreshTokens
-                            .GetAllAsync(t => t.UserId == user.Id && t.RevokedAt == null)
-                            .ToListAsync(cancellationToken);
-
-            foreach (var token in activeTokens)
-                token.RevokedAt = DateTime.UtcNow;
+            // Rotate only the presented token. Revoking every active token of the user here
+            // logged out all of their other devices and tabs on each refresh.
+            refreshToken.RevokedAt = DateTime.UtcNow;
 
             var accessToken = _jwtService.GenerateAccessToken(user);
             var newRefreshToken = _jwtService.GenerateRefreshToken();

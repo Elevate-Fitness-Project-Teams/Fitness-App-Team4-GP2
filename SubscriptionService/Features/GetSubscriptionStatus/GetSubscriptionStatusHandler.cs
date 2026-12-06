@@ -22,7 +22,8 @@ namespace SubscriptionService.Features.GetSubscriptionStatus
                 (x.Tier.ToString(),
                 x.Status,
                 x.ExpiresAt,
-                x.UpdatedAt)
+                x.UpdatedAt,
+                x.AutoRenew)
                 ).FirstOrDefaultAsync();
 
             if (subscription is null)

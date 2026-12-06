@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 namespace AuthService.Domain.Entities
 {
     public class OtpCode
@@ -9,5 +9,6 @@ namespace AuthService.Domain.Entities
         public DateTime CreatedAt { get; set; }
         public DateTime ExpiresAt { get; set; }
         public bool IsUsed { get; set; }
+        public int FailedAttempts { get; set; }
     }
 }

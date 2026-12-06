@@ -12,6 +12,11 @@ using MediatR;
 
 namespace FCEService.Features.AssignPlan
 {
+    public static class PlanChangeReasons
+    {
+        public const string Reassessment = "Reassessment: fitness stats or metrics changed";
+    }
+
     public sealed record AssignFitnessPlanCommand(Guid UserId) : IRequest<Result<AssignFitnessPlanResponse>>;
 
     public sealed class AssignFitnessPlanOrchestrator(ISender sender, IFceUnitOfWork uow)
@@ -46,8 +51,11 @@ namespace FCEService.Features.AssignPlan
 
             var priorActive = priorActiveResult.Value;
 
+            // Re-running the questionnaire with the same outcome is not an error: the plan is
+            // already assigned, so answer with it. This keeps the onboarding chain idempotent.
             if (priorActive is not null && priorActive.PlanId == matchingPlan.PlanId)
-                return Result<AssignFitnessPlanResponse>.Fail(FceErrors.PlanAlreadyAssigned);
+                return Result<AssignFitnessPlanResponse>.OK(
+                    matchingPlan.Adapt<AssignFitnessPlanResponse>() with { AssignedAt = priorActive.AssignedAt });
 
             await uow.BeginTransactionAsync(ct);
 
@@ -66,7 +74,8 @@ namespace FCEService.Features.AssignPlan
                 var historyResult = await sender.Send(
                     new AppendUserPlanHistoryCommand(
                         priorActive.UserId, priorActive.PlanId, priorActive.AssignedAt,
-                        DateTime.UtcNow, ReasonForChange: null), ct);
+                        // ReasonForChange is a required column; null made every re-assignment fail with 500.
+                        DateTime.UtcNow, ReasonForChange: PlanChangeReasons.Reassessment), ct);
 
                 if (historyResult.IsFailure)
                 {

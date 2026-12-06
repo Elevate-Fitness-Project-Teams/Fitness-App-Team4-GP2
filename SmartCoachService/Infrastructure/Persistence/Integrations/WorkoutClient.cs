@@ -1,10 +1,10 @@
-using SmartCoachService.Infrastructure.Persistence.Integrations.Responses;
+﻿using SmartCoachService.Infrastructure.Persistence.Integrations.Responses;
 
 namespace SmartCoachService.Infrastructure.Persistence.Integrations
 {
     public class WorkoutClient
     {
-        private const string Path = "/api/v1/WorkOut/GetWorkOuts?page=1&pageSize=3";
+        private const string Path = "/api/v1/workouts?page=1&pageSize=3";
 
         private readonly HttpClient _httpClient;
         private readonly ILogger<WorkoutClient> _logger;
@@ -15,7 +15,7 @@ namespace SmartCoachService.Infrastructure.Persistence.Integrations
             _logger = logger;
         }
 
-        // GET /api/v1/WorkOut/GetWorkOuts - top few workouts to surface on the home feed.
+        // GET /api/v1/workouts - top few workouts to surface on the home feed.
         // Null when the catalog is empty; throws DownstreamUnavailableException if the
         // service is down.
         public async Task<IReadOnlyList<WorkOutItemResponse>?> GetWorkOutsAsync(CancellationToken cancellationToken) =>

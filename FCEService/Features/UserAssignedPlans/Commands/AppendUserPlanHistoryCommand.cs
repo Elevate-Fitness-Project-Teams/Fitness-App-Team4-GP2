@@ -22,7 +22,11 @@ namespace FCEService.Features.UserAssignedPlans.Commands
                 PlanId = command.PlanId,
                 AssignedAt = command.AssignedAt,
                 EndedAt = command.EndedAt,
-                ReasonForChange = command.ReasonForChange
+                // The column is NOT NULL; callers that have no reason (e.g. the weight-change
+                // consumer) must not turn a plan change into a 500.
+                ReasonForChange = string.IsNullOrWhiteSpace(command.ReasonForChange)
+                    ? "Not specified"
+                    : command.ReasonForChange
             };
 
             await repository.AddAsync(entry, ct);

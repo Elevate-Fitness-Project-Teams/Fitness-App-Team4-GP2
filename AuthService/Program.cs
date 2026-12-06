@@ -1,4 +1,4 @@
-using BuildingBlocks.Shared.Persistence;
+﻿using BuildingBlocks.Shared.Persistence;
 using BuildingBlocks.Shared.Middleware;
 using AuthService.BuildingBlocks.Interfaces;
 using AuthService.BuildingBlocks.Interfaces.Events;
@@ -87,6 +87,8 @@ namespace AuthService
             builder.Services
                 .AddMassTransit(x =>
             {
+                x.AddConsumer<AuthService.Infrastructure.Messaging.Consumers.PremiumStatusConsumer>();
+
                 x.UsingRabbitMq((context, cfg) =>
                 {
                     cfg.Host(builder.Configuration["RabbitMQ:Host"], h =>
@@ -94,6 +96,8 @@ namespace AuthService
                         h.Username(builder.Configuration["RabbitMQ:Username"]);
                         h.Password(builder.Configuration["RabbitMQ:Password"]);
                     });
+
+                    cfg.ConfigureEndpoints(context);
                 });
             });
 
